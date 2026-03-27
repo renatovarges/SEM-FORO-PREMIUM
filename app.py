@@ -7,10 +7,6 @@ import data_processor as dp
 import rodadas_parser as rp
 import renderer as rnd
 
-importlib.reload(dp)
-importlib.reload(rnd)
-importlib.reload(rp)
-
 st.set_page_config(page_title="Semáforo Premium", layout="wide")
 
 st.title("🚦 SEMÁFORO PREMIUM")
