@@ -180,13 +180,22 @@ def generate_html(match_info, placar_ref, team_home, team_away, color_theme,
         for g in seq:
             ob = get_team_logo_b64(g['opponent'])
             rc = g['result']
+            
+            is_away = str(g.get("mando", "")).lower() in ["visitante", "fora"]
+            if is_away:
+                h_name, h_logo, h_g = g['opponent'], ob, g['opponent_goals']
+                a_name, a_logo, a_g = primary_team, sp, g['team_goals']
+            else:
+                h_name, h_logo, h_g = primary_team, sp, g['team_goals']
+                a_name, a_logo, a_g = g['opponent'], ob, g['opponent_goals']
+
             out += (
                 f'<div class="seq-row">'
-                f'<div class="seq-name home">{primary_team}</div>'
-                f'<div class="seq-shield"><div class="mini-circle"><img src="data:image/png;base64,{sp}" alt=""></div></div>'
-                f'<div class="seq-score"><div class="result-box {rc}">{g["team_goals"]}-{g["opponent_goals"]}</div></div>'
-                f'<div class="seq-shield"><div class="mini-circle"><img src="data:image/png;base64,{ob}" alt=""></div></div>'
-                f'<div class="seq-name away">{g["opponent"]}</div>'
+                f'<div class="seq-name home">{h_name}</div>'
+                f'<div class="seq-shield"><div class="mini-circle"><img src="data:image/png;base64,{h_logo}" alt=""></div></div>'
+                f'<div class="seq-score"><div class="result-box {rc}">{h_g}-{a_g}</div></div>'
+                f'<div class="seq-shield"><div class="mini-circle"><img src="data:image/png;base64,{a_logo}" alt=""></div></div>'
+                f'<div class="seq-name away">{a_name}</div>'
                 f'</div>'
             )
         return out
