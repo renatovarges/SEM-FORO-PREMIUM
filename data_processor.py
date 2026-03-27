@@ -12,6 +12,15 @@ def load_data(file):
     }
     df = df.rename(columns=rename_map)
     
+    # Padronização de nomes de clubes (divergências entre Planilha e as Rodadas)
+    team_name_map = {
+        "Atlético-MG": "Atlético",
+    }
+    if "TIME" in df.columns:
+        df["TIME"] = df["TIME"].replace(team_name_map)
+    if "ADVERSÁRIO" in df.columns:
+        df["ADVERSÁRIO"] = df["ADVERSÁRIO"].replace(team_name_map)
+    
     # A REGRA DE OURO: Ordenar por Data cronologicamente
     df["DATA"] = pd.to_datetime(df["DATA"], errors="coerce")
     df = df.dropna(subset=["DATA"]).sort_values(by="DATA", ascending=False)
