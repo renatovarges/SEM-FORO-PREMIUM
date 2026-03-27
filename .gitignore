@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.env
+*.html
+
+# Ignorar imagens brutas grandes
+MODELO*.png
+NOVO*.png
+Scouts*.xlsx
+
+# Ignorar imagens de teste, mantendo apenas as de input e assets
+*.jpg
+!input/background_optimized.jpg
+!input/logo_tcc.png
+!input/logo_tcc_branco.png
+!assets/logos/*.png
+!assets/teams/*.png
