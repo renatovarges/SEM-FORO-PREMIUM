@@ -1,472 +1,420 @@
+"""Semáforo Premium — mesma identidade visual do Semáforo do Instagram (papel, verde-escuro, dourado,
+Protest Strike + Barlow Condensed, escudos em círculo branco). Mesmos blocos e mesmos dados de antes.
+Assinatura de generate_html igual à do renderer antigo: o app.py não precisa mudar."""
 import base64
-import os
 import io
+import os
+import re
+import html as _html
+import unicodedata
 
 CANVAS_W = 1920
 CANVAS_H = 2950
 
-def get_base64_of_bin_file(bin_file):
-    if not os.path.exists(bin_file):
-        return ""
-    with open(bin_file, 'rb') as f:
-        data = f.read()
-    return base64.b64encode(data).decode()
+_AQUI = os.path.dirname(os.path.abspath(__file__))
 
-def _trim_transparent_png(path, max_size=(450, 450)):
+
+def _p(*partes):
+    return os.path.join(_AQUI, *partes)
+
+
+def get_base64_of_bin_file(bin_file):
+    caminho = bin_file if os.path.isabs(bin_file) else _p(bin_file)
+    if not os.path.exists(caminho):
+        return ""
+    with open(caminho, "rb") as f:
+        return base64.b64encode(f.read()).decode()
+
+
+def _slug(nome):
+    s = unicodedata.normalize("NFKD", str(nome).lower()).encode("ascii", "ignore").decode()
+    s = s.replace(" ", "_").replace("-", "_")
+    return {"atletico": "atletico_mg", "athletico": "athletico_pr", "bragantino": "red_bull_bragantino"}.get(s, s)
+
+
+def _arquivo_escudo(time):
+    s = _slug(time)
+    for pasta in ("teams_iguais", "teams"):
+        for nome in (s, str(time).lower().replace(" ", "_")):
+            c = _p("assets", pasta, f"{nome}.png")
+            if os.path.exists(c):
+                return c
+    return None
+
+
+# ajuste fino por escudo (escala, desloc. x, desloc. y) — igual ao Semáforo do Instagram
+AJUSTE_ESCUDO = {"athletico_pr": (1.05, 0.0, 0.0)}
+_CACHE = {}
+
+
+def escudo(time, lado=360):
+    """Escudo pronto para o círculo branco: centrado pelo próprio desenho, com a mesma folga na borda."""
+    chave = (time, lado)
+    if chave in _CACHE:
+        return _CACHE[chave]
+    p = _arquivo_escudo(time)
+    if not p:
+        return ""
     try:
+        import numpy as np
         from PIL import Image
-        img = Image.open(path).convert("RGBA")
-        bbox = img.getbbox()
-        if bbox:
-            img = img.crop(bbox)
-        # Fix for html2canvas aliasing bug: don't force it to scale 1080p -> 200p
-        img.thumbnail(max_size, Image.Resampling.LANCZOS)
+        im = Image.open(p).convert("RGBA")
+        a = np.asarray(im)[..., 3]
+        ys, xs = np.where(a > 30)
+        x0, x1, y0, y1 = xs.min(), xs.max(), ys.min(), ys.max()
+        cx = (x0 + x1) / 2.0
+        # contorno do escudo (pontos mais à esquerda/direita de cada linha) — sem depender do OpenCV
+        borda = []
+        for yy in range(int(y0), int(y1) + 1, max(1, (int(y1) - int(y0)) // 300)):
+            lin = np.where(a[yy] > 30)[0]
+            if len(lin):
+                borda += [(lin[0], yy), (lin[-1], yy)]
+        hc = np.array(borda, dtype=np.float64)
+        # altura do centro: a que deixa a mesma folga em volta (escudos com bico descem um pouco)
+        cands = np.linspace(y0, y1, 121)
+        dist = [np.max(np.hypot(hc[:, 0] - cx, hc[:, 1] - c)) for c in cands]
+        cy = float(cands[int(np.argmin(dist))])
+        r_env = float(min(dist))
+        esc = min(0.74 * lado / np.sqrt(float(len(xs))), 0.415 * lado / r_env, 0.88 * lado / max(x1 - x0, y1 - y0))
+        k, dx, dy = AJUSTE_ESCUDO.get(os.path.splitext(os.path.basename(p))[0], (1.0, 0.0, 0.0))
+        esc *= k
+        cx -= dx * lado / esc
+        cy -= dy * lado / esc
+        peq = im.resize((max(1, round(im.width * esc)), max(1, round(im.height * esc))), Image.LANCZOS)
+        tela = Image.new("RGBA", (lado, lado), (0, 0, 0, 0))
+        tela.alpha_composite(peq, (round(lado / 2 - cx * esc), round(lado / 2 - cy * esc)))
         buf = io.BytesIO()
-        img.save(buf, format="PNG")
-        return base64.b64encode(buf.getvalue()).decode()
+        tela.save(buf, format="PNG")
+        out = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
     except Exception:
-        return get_base64_of_bin_file(path)
+        out = "data:image/png;base64," + get_base64_of_bin_file(p)
+    _CACHE[chave] = out
+    return out
+
 
 def get_team_logo_b64(team_name):
-    import unicodedata
-    normalized = unicodedata.normalize('NFKD', team_name.lower()).encode('ascii', 'ignore').decode('utf-8')
-    normalized = normalized.replace(" ", "_").replace("-", "_")
-    if normalized == "atletico":
-        normalized = "atletico_mg"
-    for path in [f"assets/teams/{normalized}.png",
-                 f"assets/teams/{team_name.lower().replace(' ', '_')}.png"]:
-        if os.path.exists(path):
-            return _trim_transparent_png(path)
-    return ""
+    """Compatibilidade com o código antigo (retorna só o base64)."""
+    e = escudo(team_name)
+    return e.split(",", 1)[1] if e else ""
 
-# ─────────────────────────────────────────────────────── HTML helpers ──
-def _render_result_circles(seq, side):
-    """seq: oldest→newest. Arrow on OLDEST (furthest from shield), pointing toward shield."""
+
+def _logo(path, alt=600):
+    try:
+        from PIL import Image
+        im = Image.open(_p(path)).convert("RGBA")
+        bb = im.getbbox()
+        if bb:
+            im = im.crop(bb)
+        im.thumbnail((alt, alt), Image.LANCZOS)
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return ""
+
+
+def _fonte(nome, arquivo, fmt):
+    b = get_base64_of_bin_file(os.path.join("assets", "fonts", arquivo))
+    return f"@font-face {{ font-family:'{nome}'; src:url(data:font/{fmt};base64,{b}); }}" if b else ""
+
+
+def _num(v, casas=1):
+    try:
+        f = float(v)
+    except Exception:
+        return str(v)
+    if abs(f - round(f)) < 1e-9:
+        return str(int(round(f)))
+    return f"{f:.{casas}f}".replace(".", ",")
+
+
+def _circulos(seq, lado):
+    """V/E/D do mais antigo para o mais recente; a seta fica no mais antigo e aponta para o escudo."""
     if not seq:
-        return '<div class="res-circles-block"></div>'
-    if side == "away":
-        display_seq = list(reversed(seq))   # newest-left, oldest-right
-        arrow_idx   = len(display_seq) - 1  # oldest = rightmost
-        arrow_char  = "&#9668;&#9668;"       # ◄◄ pointing left toward away shield
-    else:
-        display_seq = list(seq)             # oldest-left, newest-right
-        arrow_idx   = 0                     # oldest = leftmost
-        arrow_char  = "&#9658;&#9658;"       # ►► pointing right toward home shield
+        return ""
+    itens = list(seq) if lado == "home" else list(reversed(seq))
+    seta_i = 0 if lado == "home" else len(itens) - 1
+    seta = "&#9658;" if lado == "home" else "&#9668;"
+    out = '<div class="ved">'
+    for i, it in enumerate(itens):
+        vis = "visible" if i == seta_i else "hidden"
+        out += (f'<div class="ved-it"><span class="ved-seta" style="visibility:{vis}">{seta}</span>'
+                f'<span class="ved-c {it.get("css", "")}">{_html.escape(str(it.get("code", "")))}</span></div>')
+    return out + "</div>"
 
-    html = '<div class="res-circles-block">'
-    for i, item in enumerate(display_seq):
-        arrow_vis = "visible" if i == arrow_idx else "hidden"
-        html += (
-            f'<div class="res-circle-wrap">'
-            f'<div class="res-arrow" style="visibility:{arrow_vis}">{arrow_char}</div>'
-            f'<div class="res-circle {item["css"]}">{item["code"]}</div>'
-            f'</div>'
-        )
-    html += '</div>'
-    return html
 
-def _render_player_cards(players, theme_color):
-    if not players:
-        return '<div class="player-empty">—</div>'
-    cards = ""
-    for p in players:
-        pos = "".join(
-            f'<span class="sb spos">{s} {int(round(v))}</span>'
-            for s, v in p["scouts_pos"].items() if v > 0
-        )
-        neg = "".join(
-            f'<span class="sb sneg">{s} {int(round(v))}</span>'
-            for s, v in p["scouts_neg"].items() if v > 0
-        )
-        pts   = f"{p['total_pts']:.1f}".replace('.', ',')
-        media = f"{p['media_pts']:.2f}".replace('.', ',')
-        bas   = f"{p['media_bas']:.2f}".replace('.', ',')
-        cards += (
-            f'<div class="player-card">'
-            f'<div class="pname">{p["name"]}</div>'
-            f'<div class="ppts">{pts}</div>'
-            f'<div class="pstats">Média: {media} | Básica: {bas}</div>'
-            f'<div class="pscouts">{pos}{neg}</div>'
-            f'</div>'
-        )
-    return cards
+def _seq(seq, time):
+    if not seq:
+        return '<div class="vazio">Sem jogos no filtro</div>'
+    out = ""
+    for g in seq:
+        fora = str(g.get("mando", "")).lower() in ("visitante", "fora")
+        if fora:
+            hn, hg, an, ag = g["opponent"], g["opponent_goals"], time, g["team_goals"]
+        else:
+            hn, hg, an, ag = time, g["team_goals"], g["opponent"], g["opponent_goals"]
+        out += (f'<div class="sq-row">'
+                f'<div class="sq-dt">{_html.escape(str(g.get("date", "")))}</div>'
+                f'<div class="sq-n h">{_html.escape(hn)}</div>'
+                f'<div class="mini"><img src="{escudo(hn, 120)}"></div>'
+                f'<div class="sq-pl {g.get("result", "")}">{hg}-{ag}</div>'
+                f'<div class="mini"><img src="{escudo(an, 120)}"></div>'
+                f'<div class="sq-n a">{_html.escape(an)}</div>'
+                f'</div>')
+    return out
 
-def _render_comp_bars(ch, ca, num_matches):
-    """Build comparison bar rows with per-metric color logic and gradient bars."""
-    def fmti(v): return str(int(round(float(v))))
-    def fmtf(v): return f"{float(v):.1f}".replace('.', ',')
 
-    GREEN, RED = "#27ae60", "#c0392b"
-    n = max(num_matches, 1)
+def _jogadores(lista):
+    if not lista:
+        return '<div class="vazio">Sem dados</div>'
+    out = ""
+    for i, p in enumerate(lista, 1):
+        pos = "".join(f'<span class="tk pos">{s} {int(round(v))}</span>' for s, v in p.get("scouts_pos", {}).items() if v > 0)
+        neg = "".join(f'<span class="tk neg">{s} {int(round(v))}</span>' for s, v in p.get("scouts_neg", {}).items() if v > 0)
+        pts = f'{float(p["total_pts"]):.1f}'.replace(".", ",")
+        med = f'{float(p["media_pts"]):.2f}'.replace(".", ",")
+        bas = f'{float(p["media_bas"]):.2f}'.replace(".", ",")
+        out += (f'<div class="jg">'
+                f'<div class="jg-ord pt">{i}</div>'
+                f'<div class="jg-meio"><div class="jg-nome">{_html.escape(p["name"])}</div>'
+                f'<div class="jg-meta">Média {med} · Básica {bas}</div>'
+                f'<div class="jg-sc">{pos}{neg}</div></div>'
+                f'<div class="jg-pts pt">{pts}</div>'
+                f'</div>')
+    return out
 
-    # ── metric definitions: (label, h_val, a_val, h_pct, a_pct, h_color, a_color, fmt_fn) ──
+
+def _barras(ch, ca, n):
+    n = max(int(n or 1), 1)
+    VERDE, VERM = "31,130,72", "192,62,52"
     specs = []
+    mp = n * 3
+    specs.append(("PONTOS", ch["pontos"], ca["pontos"], mp, lambda v: v > mp * 0.5, 0))
+    specs.append(("MÉDIA GM", ch["media_gm"], ca["media_gm"], 2.0, lambda v: float(v) >= 1.0, 1))
+    specs.append(("MÉDIA GS", ch["media_gs"], ca["media_gs"], 2.0, lambda v: float(v) < 1.0, 1))
+    specs.append(("SG", ch["sg"], ca["sg"], n, lambda v: v > n * 0.5, 0))
+    out = ""
+    for nome, hv, av, mx, bom, cas in specs:
+        def barra(v, lado):
+            pct = max(4.0, min(float(v) / mx * 100, 100)) if mx else 4.0
+            c = VERDE if bom(v) else VERM
+            grad = f"linear-gradient(to {'left' if lado == 'h' else 'right'}, rgba({c},.95), rgba({c},.35))"
+            txt = _num(v, cas)
+            v_html = f'<span class="cb-v pt" style="color:rgb({c})">{txt}</span>'
+            f_html = f'<div class="cb-fill" style="width:{pct * 0.82:.0f}%;background:{grad}"></div>'
+            return f'<div class="cb {lado}">' + (v_html + f_html if lado == "h" else f_html + v_html) + '</div>'
+        out += (f'<div class="cmp-row">{barra(hv, "h")}<div class="cmp-lab">{nome}</div>{barra(av, "a")}</div>')
+    return out
 
-    # PONTOS
-    max_pts = n * 3
-    hp = min(ch["pontos"] / max_pts * 100, 100)
-    ap = min(ca["pontos"] / max_pts * 100, 100)
-    hc_p = GREEN if ch["pontos"] > max_pts * 0.5 else RED
-    ac_p = GREEN if ca["pontos"] > max_pts * 0.5 else RED
-    specs.append(("PONTOS", fmti(ch["pontos"]), fmti(ca["pontos"]), hp, ap, hc_p, ac_p))
 
-    # MÉDIA GM
-    hp = min(float(ch["media_gm"]) / 2.0 * 100, 100)
-    ap = min(float(ca["media_gm"]) / 2.0 * 100, 100)
-    hc_gm = GREEN if float(ch["media_gm"]) >= 1.0 else RED
-    ac_gm = GREEN if float(ca["media_gm"]) >= 1.0 else RED
-    specs.append(("MÉDIA GM", fmtf(ch["media_gm"]), fmtf(ca["media_gm"]), hp, ap, hc_gm, ac_gm))
-
-    # MÉDIA GS (inverse: bigger bar = worse)
-    hp = min(float(ch["media_gs"]) / 2.0 * 100, 100)
-    ap = min(float(ca["media_gs"]) / 2.0 * 100, 100)
-    hc_gs = GREEN if float(ch["media_gs"]) < 1.0 else RED
-    ac_gs = GREEN if float(ca["media_gs"]) < 1.0 else RED
-    specs.append(("MÉDIA GS", fmtf(ch["media_gs"]), fmtf(ca["media_gs"]), hp, ap, hc_gs, ac_gs))
-
-    # SG
-    hp = min(ch["sg"] / n * 100, 100)
-    ap = min(ca["sg"] / n * 100, 100)
-    hc_sg = GREEN if ch["sg"] > n * 0.5 else RED
-    ac_sg = GREEN if ca["sg"] > n * 0.5 else RED
-    specs.append(("SG", fmti(ch["sg"]), fmti(ca["sg"]), hp, ap, hc_sg, ac_sg))
-
-    rows = ""
-    for label, h_lbl, a_lbl, h_pct, a_pct, hc, ac in specs:
-        # gradient: transparent at origin, opaque at tip
-        h_grad = f"linear-gradient(to right, {hc}55, {hc})"
-        a_grad = f"linear-gradient(to left,  {ac}55, {ac})"
-        rows += (
-            f'<div class="comp-row">'
-            f'<span class="cval-badge" style="background:{hc}22;color:{hc};border:2px solid {hc}">{h_lbl}</span>'
-            f'<div class="cbar-home"><div class="cbar" style="width:{h_pct:.0f}%;background:{h_grad}"></div></div>'
-            f'<span class="cmetric">{label}</span>'
-            f'<div class="cbar-away"><div class="cbar" style="width:{a_pct:.0f}%;background:{a_grad}"></div></div>'
-            f'<span class="cval-badge" style="background:{ac}22;color:{ac};border:2px solid {ac}">{a_lbl}</span>'
-            f'</div>'
-        )
-    return rows
-
-# ──────────────────────────────────────────────────── main generator ──
 def generate_html(match_info, placar_ref, team_home, team_away, color_theme,
                   data_home, data_away, seq_home, seq_away, is_mando_filter, num_matches,
                   seq_result_home=None, seq_result_away=None,
                   top_home=None, top_away=None,
-                  comp_home=None, comp_away=None):
+                  comp_home=None, comp_away=None, cabecalho="C"):
+    paper = get_base64_of_bin_file(os.path.join("input", "papel-amassado.jpg"))
+    logo = _logo(os.path.join("input", "logo_tcc.png"), 500)
+    logo_b = _logo(os.path.join("input", "logo_tcc_branco.png"), 400)
+    sinal = {"Verde": "green", "Amarelo": "yellow", "Vermelho": "red"}.get(color_theme, "green")
+    luz = {"green": "#2FB463", "yellow": "#F2BE2E", "red": "#E0402F"}[sinal]
+    wash = {"green": "rgba(47,180,99,.20)", "yellow": "rgba(242,190,46,.24)", "red": "rgba(224,64,47,.18)"}[sinal]
+    filtro = "POR MANDO" if is_mando_filter else "GERAIS"
+    n = num_matches
+    m = re.match(r"\s*(\d+)\s*[xX×-]\s*(\d+)\s*$", placar_ref or "")
+    placar = (f'<span>{m.group(1)}</span><span class="px">x</span><span>{m.group(2)}</span>' if m
+              else _html.escape(placar_ref or ""))
+    rodada = re.sub(r"\s*\(.*\)", "", str(match_info)).strip().upper()
+    luz_esc1, luz_esc2 = {"green": ("#1F6B45", "#124A2F"), "yellow": ("#C9A126", "#A58015"), "red": ("#B0302A", "#86201C")}[sinal]
+    vazio = {"pontos": 0, "media_gm": 0, "media_gs": 0, "sg": 0}
 
-    bg_b64          = get_base64_of_bin_file("input/background_optimized.jpg")
-    logo_tcc_b64    = _trim_transparent_png("input/logo_tcc.png", max_size=(400, 400))
-    logo_branco_b64 = _trim_transparent_png("input/logo_tcc_branco.png", max_size=(600, 600))
-    shield_home_b64 = get_team_logo_b64(team_home)
-    shield_away_b64 = get_team_logo_b64(team_away)
+    def frases(lst):
+        return "".join(f"<li>{_html.escape(str(f))}</li>" for f in (lst or []))
 
-    theme_colors = {
-        "Verde":    "#2F7C56",
-        "Amarelo":  "#C6A123",
-        "Vermelho": "#9D2222",
-    }
-    TBC = theme_colors.get(color_theme, "#2F7C56")   # team box / theme color
-
-    filter_text = "POR MANDO" if is_mando_filter else "GERAL"
-
-    fr_b64 = get_base64_of_bin_file("assets/fonts/Decalotype-Regular.otf")
-    fb_b64 = get_base64_of_bin_file("assets/fonts/Decalotype-Bold.otf")
-    fk_b64 = get_base64_of_bin_file("assets/fonts/Decalotype-Black.otf")
-
-    # ── seq rows ──────────────────────────────────────────────────────
-    def render_seq_rows(seq, primary_team):
-        sp = get_team_logo_b64(primary_team)
-        out = ""
-        for g in seq:
-            ob = get_team_logo_b64(g['opponent'])
-            rc = g['result']
-            
-            is_away = str(g.get("mando", "")).lower() in ["visitante", "fora"]
-            if is_away:
-                h_name, h_logo, h_g = g['opponent'], ob, g['opponent_goals']
-                a_name, a_logo, a_g = primary_team, sp, g['team_goals']
-            else:
-                h_name, h_logo, h_g = primary_team, sp, g['team_goals']
-                a_name, a_logo, a_g = g['opponent'], ob, g['opponent_goals']
-
-            out += (
-                f'<div class="seq-row">'
-                f'<div class="seq-name home">{h_name}</div>'
-                f'<div class="seq-shield"><div class="mini-circle"><img src="data:image/png;base64,{h_logo}" alt=""></div></div>'
-                f'<div class="seq-score"><div class="result-box {rc}">{h_g}-{a_g}</div></div>'
-                f'<div class="seq-shield"><div class="mini-circle"><img src="data:image/png;base64,{a_logo}" alt=""></div></div>'
-                f'<div class="seq-name away">{a_name}</div>'
-                f'</div>'
-            )
-        return out
-
-    home_rows = render_seq_rows(seq_home, team_home)
-    away_rows = render_seq_rows(seq_away, team_away)
-    home_phrases_html = "".join(f"<li>{p}</li>" for p in data_home)
-    away_phrases_html = "".join(f"<li>{p}</li>" for p in data_away)
-
-    hcircles = _render_result_circles(seq_result_home or [], "home")
-    acircles = _render_result_circles(seq_result_away or [], "away")
-
-    home_cards = _render_player_cards(top_home or [], TBC)
-    away_cards = _render_player_cards(top_away or [], TBC)
-
-    _empty = {"pontos": 0, "media_gm": 0, "media_gs": 0, "sg": 0}
-    comp_bars = _render_comp_bars(comp_home or _empty, comp_away or _empty, num_matches)
-
-    # ── CSS ───────────────────────────────────────────────────────────
-    css = f"""
-@font-face {{ font-family:'Dec Regular'; src:url(data:font/opentype;base64,{fr_b64}); }}
-@font-face {{ font-family:'Dec Bold';    src:url(data:font/opentype;base64,{fb_b64}); }}
-@font-face {{ font-family:'Dec Black';   src:url(data:font/opentype;base64,{fk_b64}); }}
-
+    css = _fonte("PS", "Decalotype-Black.otf", "opentype") + _fonte("BC", "Decalotype-Bold.otf", "opentype") + \
+        _fonte("BS", "Decalotype-SemiBold.otf", "opentype") + _fonte("BM", "Decalotype-Medium.otf", "opentype") + f"""
 * {{ box-sizing:border-box; margin:0; padding:0; }}
+html, body {{ width:{CANVAS_W}px; height:{CANVAS_H}px; overflow:hidden; }}
+body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -webkit-font-smoothing:antialiased;
+  background:#F1EEE6 url('data:image/jpeg;base64,{paper}') center/cover; }}
+.pt {{ font-family:'PS',Impact,sans-serif; font-weight:400; text-transform:uppercase; letter-spacing:.012em; }}
+.lab {{ font-family:'BC',Arial,sans-serif; text-transform:uppercase; letter-spacing:.1em; }}
+.f1 {{ position:absolute; inset:34px; border:5px solid #0F3D28; border-radius:10px; }}
+.f2 {{ position:absolute; inset:50px; border:2px solid #C8952A; border-radius:5px; }}
+#capture {{ position:absolute; inset:84px 90px 76px; display:flex; flex-direction:column; justify-content:space-between; }}
 
-html {{
-    width:{CANVAS_W}px; height:{CANVAS_H}px; overflow:hidden;
-}}
-body {{
-    font-family:'Dec Regular',Arial,sans-serif;
-    width:{CANVAS_W}px; height:{CANVAS_H}px;
-    background-image:url('data:image/jpeg;base64,{bg_b64}');
-    background-size:cover; background-position:top center;
-    display:flex; flex-direction:column; align-items:center;
-    justify-content:space-between;
-    padding:44px 40px 44px 40px;
-    overflow:hidden;
-    position:relative;
-    -webkit-font-smoothing: antialiased;
-    -moz-osx-font-smoothing: grayscale;
-    text-rendering: optimizeLegibility;
-}}
-.border-overlay {{
-    position:absolute; top:0; left:0;
-    width:{CANVAS_W}px; height:{CANVAS_H}px;
-    border:16px solid {TBC};
-    box-sizing:border-box;
-    pointer-events:none;
-    z-index:9999;
-}}
+.header {{ display:flex; align-items:center; justify-content:space-between; padding-bottom:20px; border-bottom:2px solid rgba(200,149,42,.6); }}
+.brand {{ display:flex; align-items:center; gap:30px; }}
+.brand img {{ height:132px; }}
+.eyebrow {{ font-size:27px; color:#C8952A; margin-bottom:6px; }}
+.title {{ font-size:100px; line-height:.95; white-space:nowrap; color:#0F3D28; }}
+.hside {{ display:flex; align-items:center; gap:26px; }}
+.chip {{ font-size:40px; color:#0F3D28; padding:14px 24px; white-space:nowrap; text-align:center; line-height:1.05; border:4px solid #0F3D28; line-height:1; }}
+.lights {{ display:flex; flex-direction:column; gap:9px; padding:12px 11px; border:4px solid #0F3D28; border-radius:32px; }}
+.dot {{ width:36px; height:36px; border-radius:50%; border:3px solid rgba(15,61,40,.35); }}
+.dot.on {{ border:none; }}
+.dot.on.red {{ background:radial-gradient(circle at 38% 34%,#FF9A88,#E0402F 55%,#A9241A); box-shadow:0 0 28px 6px rgba(224,64,47,.55); }}
+.dot.on.yellow {{ background:radial-gradient(circle at 38% 34%,#FFE59A,#F2BE2E 55%,#B9850F); box-shadow:0 0 28px 6px rgba(242,190,46,.55); }}
+.dot.on.green {{ background:radial-gradient(circle at 38% 34%,#9CF0BC,#2FB463 55%,#1A7A40); box-shadow:0 0 28px 6px rgba(47,180,99,.55); }}
 
-/* ── HEADER ── */
-.header {{ width:1840px; display:flex; align-items:center; justify-content:center; gap:30px; }}
-.header img {{ width:240px; height:auto; }}
-.header h1 {{ font-family:'Dec Black',Arial,sans-serif; font-size:68px; color:#111; text-transform:uppercase; white-space:nowrap; }}
+.hero {{ position:relative; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:30px 40px 26px;
+  background:radial-gradient(1000px 380px at 50% 0%, {wash}, transparent 72%), rgba(255,255,255,.4);
+  border:2px solid #D8CFB6; box-shadow:0 10px 0 rgba(20,32,27,.05); }}
+.hero:before {{ content:''; position:absolute; left:0; right:0; top:0; height:10px; background:{luz}; }}
+.tb {{ display:flex; flex-direction:column; align-items:center; gap:12px; }}
+.shield {{ width:190px; height:190px; border-radius:50%; background:#FFFDF6; border:5px solid #0F3D28;
+  box-shadow:0 14px 30px rgba(0,0,0,.12); overflow:hidden; }}
+.shield img {{ width:100%; height:100%; display:block; }}
+.tn {{ font-size:58px; line-height:1; color:#0F3D28; white-space:nowrap; }}
+.ved {{ display:flex; gap:12px; }}
+.ved-it {{ display:flex; flex-direction:column; align-items:center; }}
+.ved-seta {{ font-size:22px; color:#C8952A; line-height:1; height:24px; }}
+.ved-c {{ width:58px; height:58px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  font-family:'PS',Impact,sans-serif; font-size:30px; color:#fff; box-shadow:0 4px 0 rgba(0,0,0,.12); }}
+.ved-c.win {{ background:#2E8F57; }} .ved-c.draw {{ background:#8A958F; }} .ved-c.loss {{ background:#C9372C; }}
+.hc {{ display:flex; flex-direction:column; align-items:center; gap:8px; min-width:420px; }}
+.score {{ display:flex; align-items:center; gap:36px; font-size:200px; line-height:.88; color:#0F3D28; }}
+.px {{ font-family:'BC',Arial,sans-serif; font-size:80px; color:#8A958F; text-transform:lowercase; }}
+.slab {{ font-size:27px; color:#5A6B62; }}
 
-/* ── SCORE BOX ── */
-.score-box {{
-    width:1440px; background-color:{TBC}; border-radius:20px;
-    padding:22px 40px 16px; display:flex; flex-direction:column; align-items:center;
-}}
-.score-main {{ display:flex; align-items:center; justify-content:center; gap:28px; }}
-.shield-circle {{
-    width:110px; height:110px; border-radius:50%; background:#FFF;
-    filter:drop-shadow(0px 3px 8px rgba(0,0,0,0.45));
-    display:flex; align-items:center; justify-content:center; flex-shrink:0; overflow:hidden;
-}}
-.shield-circle img {{ max-width:86%; max-height:86%; width:auto; height:auto; object-fit:contain; }}
-.score-num {{ font-family:'Dec Black',Arial,sans-serif; font-size:120px; color:#FFF; line-height:1; }}
-.score-label {{ font-family:'Dec Regular',Arial,sans-serif; font-size:25px; color:#FFF; letter-spacing:2px; margin-top:8px; }}
+.st {{ font-size:34px; color:#C8952A; text-align:center; margin-bottom:14px; }}
+.dois {{ display:grid; grid-template-columns:1fr 1fr; gap:28px; }}
+.fb {{ background:rgba(255,255,255,.42); border:2px solid #D8CFB6; border-top:9px solid #0F3D28; padding:20px 32px 22px; }}
+.fbh {{ display:flex; align-items:center; gap:18px; margin-bottom:18px; }}
+.fbh .bol {{ width:78px; height:78px; border-radius:50%; background:#FFFDF6; border:3px solid #0F3D28; overflow:hidden; flex-shrink:0; }}
+.fbh .bol img {{ width:100%; height:100%; display:block; }}
+.fbh h3 {{ font-size:50px; line-height:1; color:#0F3D28; }}
+.fbh .sub {{ font-size:24px; color:#C8952A; margin-top:4px; }}
+.fl {{ list-style:none; display:flex; flex-direction:column; gap:11px; }}
+.fl li {{ font-family:'BC',Arial,sans-serif; text-transform:uppercase; font-size:28px; line-height:1.15; padding-left:34px; position:relative; }}
+.fl li:before {{ content:''; position:absolute; left:4px; top:13px; width:13px; height:13px; background:#C8952A; transform:rotate(45deg); }}
 
-/* Result circles */
-.res-circles-block {{ display:flex; align-items:flex-end; gap:10px; }}
-.res-circle-wrap {{ display:flex; flex-direction:column; align-items:center; gap:3px; }}
-.res-arrow {{ font-size:22px; color:#FFF; font-weight:bold; line-height:1; }}
-.res-circle {{
-    width:62px; height:62px; border-radius:50%;
-    border:3px solid #FFFFFF;
-    filter:drop-shadow(0px 2px 5px rgba(0,0,0,0.5));
-    display:flex; align-items:center; justify-content:center;
-    font-family:'Dec Black',Arial,sans-serif; font-size:26px; color:#FFF;
-}}
-.res-circle.win  {{ background:#4cd137 !important; }}
-.res-circle.draw {{ background:#7f8c8d; }}
-.res-circle.loss {{ background:#c0392b; }}
+.pan {{ background:linear-gradient(160deg,#164A31,#0F3D28); color:#F4EFE1; padding:14px 28px; box-shadow:0 9px 0 rgba(0,0,0,.14); }}
+.pan.esc {{ background:linear-gradient(160deg,#26292D,#141618); box-shadow:0 9px 0 rgba(0,0,0,.18); }}
+.panh {{ display:flex; align-items:center; gap:14px; padding-bottom:12px; margin-bottom:4px; border-bottom:2px solid rgba(232,190,85,.45); }}
+.panh .bol {{ width:56px; height:56px; border-radius:50%; background:#FFFDF6; overflow:hidden; }}
+.panh .bol img {{ width:100%; height:100%; display:block; }}
+.panh span {{ font-size:30px; color:#E8BE55; }}
+.sq-row {{ display:grid; grid-template-columns:78px minmax(0,1fr) 56px 120px 56px minmax(0,1fr); align-items:center; gap:14px;
+  padding:10px 0; border-bottom:1px solid rgba(244,239,225,.14); }}
+.sq-row:last-child {{ border-bottom:none; }}
+.sq-dt {{ font-family:'BC',Arial,sans-serif; font-size:24px; color:rgba(244,239,225,.55); }}
+.sq-n {{ font-family:'BC',Arial,sans-serif; font-size:31px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
+.sq-n.h {{ text-align:right; }}
+.mini {{ width:56px; height:56px; border-radius:50%; background:#FFFDF6; overflow:hidden; }}
+.mini img {{ width:100%; height:100%; display:block; }}
+.sq-pl {{ text-align:center; padding:8px 0; font-family:'PS',Impact,sans-serif; font-size:38px; color:#fff; }}
+.sq-pl.win {{ background:#2E8F57; }} .sq-pl.draw {{ background:#8A958F; }} .sq-pl.loss {{ background:#C9372C; }}
 
-/* ── TEAM BOXES ── */
-.main-row {{ width:1840px; display:flex; justify-content:space-between; gap:40px; }}
-.team-box {{ flex:1; background-color:{TBC}; border-radius:20px; padding:35px 40px; color:#FFF; overflow:hidden; }}
-.team-box-header {{
-    display:flex; align-items:center; justify-content:space-between;
-    background:#FFF; color:#111; border-radius:10px; padding:12px 24px; margin-bottom:28px;
-}}
-.team-box-header img {{ max-width:85px; max-height:85px; width:auto; height:auto; object-fit:contain; image-rendering: high-quality; }}
-.team-box-header h2 {{ font-family:'Dec Black',Arial,sans-serif; font-size:34px; text-transform:uppercase; text-align:center; flex:1; margin:0 10px; }}
-.phrases {{ list-style:none; font-size:30px; line-height:1.5; }}
-.phrases li {{ font-family:'Dec Bold',Arial,sans-serif; font-weight:bold; text-transform:uppercase; margin-bottom:10px; text-shadow:1px 1px 3px rgba(0,0,0,0.6); }}
+.jg {{ display:grid; grid-template-columns:56px 1fr auto; align-items:center; gap:18px; padding:11px 0;
+  border-bottom:1px solid rgba(244,239,225,.14); }}
+.jg:last-child {{ border-bottom:none; }}
+.jg-ord {{ width:52px; height:52px; border-radius:50%; border:3px solid #E8BE55; color:#E8BE55; font-size:28px;
+  display:flex; align-items:center; justify-content:center; }}
+.jg-nome {{ font-family:'BC',Arial,sans-serif; font-size:40px; line-height:1; text-transform:uppercase; }}
+.jg-meta {{ font-family:'BC',Arial,sans-serif; font-size:23px; letter-spacing:.06em; text-transform:uppercase; color:rgba(244,239,225,.62); margin:4px 0 4px; }}
+.jg-sc {{ display:flex; flex-wrap:wrap; gap:4px 16px; }}
+.tk {{ font-family:'BC',Arial,sans-serif; font-size:26px; }}
+.tk.pos {{ color:#7BE0A3; }} .tk.neg {{ color:#FF8A7A; }}
+.jg-pts {{ font-size:62px; color:#E8BE55; line-height:1; }}
+.vazio {{ font-family:'BC',Arial,sans-serif; font-size:30px; color:rgba(244,239,225,.7); text-align:center; padding:24px; }}
 
-/* ── BOTTOM BAR ── */
-.bottom-bar {{
-    width:1840px; background:#000; border-radius:20px;
-    border:3px solid #FFF; box-shadow:0 0 0 5px #000,0 0 0 8px #FFF;
-    padding:28px 36px; display:flex; flex-direction:column; gap:20px;
-}}
-.bottom-header {{ display:flex; align-items:center; justify-content:center; gap:40px; }}
-.bottom-header img {{ width:120px; height:auto; }}
-.bottom-title {{ font-family:'Dec Black',Arial,sans-serif; font-size:42px; color:#FFF; text-transform:uppercase; }}
-.bottom-content {{ display:flex; align-items:stretch; justify-content:space-between; gap:24px; }}
+.cmp {{ background:rgba(255,255,255,.42); border:2px solid #D8CFB6; padding:20px 36px 22px; }}
+.cmp-top {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin-bottom:8px; }}
+.cmp-top .t {{ display:flex; align-items:center; gap:16px; font-size:50px; color:#0F3D28; }}
+.cmp-top .t.a {{ justify-content:flex-end; }}
+.cmp-top .t .bol {{ width:72px; height:72px; border-radius:50%; background:#FFFDF6; border:3px solid #0F3D28; overflow:hidden; }}
+.cmp-top .t .bol img {{ width:100%; height:100%; display:block; }}
+.cmp-top .vs {{ text-align:center; font-size:30px; color:#C8952A; }}
+.cmp-row {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin:9px 0; }}
+.cb {{ position:relative; height:56px; display:flex; align-items:center; }}
+.cb.h {{ justify-content:flex-end; }}
+.cb-fill {{ height:100%; }}
+.cb-v {{ font-size:48px; line-height:1; padding:0 16px; }}
+.cmp-lab {{ font-family:'BC',Arial,sans-serif; font-size:30px; color:#0F3D28; text-align:center; letter-spacing:.05em; line-height:1.05; padding:0 18px; }}
 
-/* Destaques panel */
-.destaques-panel {{ width:280px; display:flex; flex-direction:column; flex-shrink:0; border-radius:10px; overflow:hidden; background:#FFFFFF; padding:0 8px 8px 8px; gap:6px; }}
-.destaques-title {{
-    font-family:'Dec Black',Arial,sans-serif; font-size:22px; color:#111;
-    text-align:center; text-transform:uppercase;
-    background:#FFFFFF; padding:14px 12px 10px;
-}}
-.player-card {{
-    padding:14px 16px;
-    text-align:center;
-    background:#14483a;
-    border-radius:8px;
-    flex:1;
-}}
-.player-card:last-child {{ border-radius:8px; }}
-.pname {{ font-family:'Dec Black',Arial,sans-serif; font-size:15px; color:#FFF; text-transform:uppercase; }}
-.ppts {{ font-family:'Dec Black',Arial,sans-serif; font-size:28px; color:#52c78a; line-height:1.2; }}
-.pstats {{ font-family:'Dec Regular',Arial,sans-serif; font-size:13px; color:rgba(255,255,255,0.85); margin-bottom:5px; }}
-.pscouts {{ display:flex; flex-wrap:wrap; gap:3px; justify-content:center; }}
-.sb {{ font-size:12px; padding:2px 5px; border-radius:3px; font-family:'Dec Bold',Arial,sans-serif; }}
-.spos {{ background:rgba(0,0,0,0.3); color:#A8EDBB; }}
-.sneg {{ background:rgba(0,0,0,0.3); color:#FFB0B0; }}
-.player-empty {{ color:#666; font-size:18px; text-align:center; padding:20px; }}
+.cmp-leg {{ font-family:'BM',Arial,sans-serif; font-size:24px; color:#5A6B62; text-align:center; margin-top:10px; }}
+/* B: painel verde-escuro, escudos com aro dourado */
+.cabB {{ background:radial-gradient(900px 380px at 50% 0%, {wash}, transparent 70%), linear-gradient(160deg,#1A5639,#0F3D28); border:none; box-shadow:0 12px 0 rgba(0,0,0,.14); }}
+.cabB .shield {{ border:7px solid #C8952A; box-shadow:0 0 0 5px #FFFDF6, 0 18px 36px rgba(0,0,0,.35); }}
+.cabB .tn, .cabB .score {{ color:#F4EFE1; }} .cabB .slab {{ color:#E8BE55; }} .cabB .px {{ color:#E8BE55; }}
 
-
-/* Sequence columns */
-.seq-cols {{ flex:1; display:flex; gap:20px; align-items:center; }}
-.seq-col {{ flex:1; background:#2F3542; border-radius:10px; border:2px solid #AAA; padding:18px; display:flex; flex-direction:column; justify-content:center; gap:10px; }}
-.seq-row {{ display:flex; align-items:center; justify-content:center; font-size:24px; color:#FFF; font-family:'Dec Regular',Arial,sans-serif; border-bottom:1px solid #555; padding-bottom:8px; gap:6px; }}
-.seq-row:last-child {{ border-bottom:none; padding-bottom:0; }}
-.seq-name {{ flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
-.seq-name.home {{ text-align:right; }}
-.seq-name.away {{ text-align:left; }}
-.seq-shield {{ width:50px; flex-shrink:0; display:flex; align-items:center; justify-content:center; }}
-.mini-circle {{ width:46px; height:46px; border-radius:50%; background:#FFF; filter:drop-shadow(0px 2px 6px rgba(0,0,0,0.4)); display:flex; align-items:center; justify-content:center; overflow:hidden; }}
-.seq-shield img {{ max-width:80%; max-height:80%; width:auto; height:auto; object-fit:contain; }}
-.seq-score {{ width:90px; flex-shrink:0; text-align:center; }}
-.result-box {{ display:inline-block; width:100%; padding:4px 0; border-radius:6px; font-family:'Dec Bold',Arial,sans-serif; font-size:20px; font-weight:bold; }}
-.result-box.win  {{ background:#27ae60; }}
-.result-box.draw {{ background:#7f8c8d; }}
-.result-box.loss {{ background:#c0392b; }}
-
-/* ── COMPARISON PANEL ── */
-.comparison-panel {{
-    width:1840px;
-    background:transparent;
-    border:2px solid #111;
-    border-radius:20px;
-    padding:40px 60px 50px;
-}}
-.comp-header {{ display:flex; justify-content:space-between; align-items:center; margin-bottom:40px; }}
-.comp-team {{ font-family:'Dec Black',Arial,sans-serif; font-size:54px; text-transform:uppercase; color:#111; }}
-.comp-vs {{ font-family:'Dec Regular',Arial,sans-serif; font-size:36px; color:#444; }}
-.comp-row {{ display:flex; align-items:center; gap:20px; margin-bottom:30px; }}
-.cval {{ font-family:'Dec Black',Arial,sans-serif; font-size:38px; width:110px; flex-shrink:0; }}
-.chome {{ color:#27ae60; text-align:right; }}
-.caway {{ color:#c0392b; text-align:left; }}
-.cbar-home {{ flex:1; height:52px; display:flex; justify-content:flex-end; }}
-.cbar-away {{ flex:1; height:52px; display:flex; justify-content:flex-start; }}
-.cbar {{ height:100%; border-radius:6px; }}
-.cbar-home .cbar {{ border-radius:8px 0 0 8px; }}
-.cbar-away .cbar {{ border-radius:0 8px 8px 0; }}
-.cmetric {{ font-family:'Dec Bold',Arial,sans-serif; font-size:26px; color:#555; width:200px; flex-shrink:0; text-align:center; white-space:nowrap; }}
-.cval-badge {{ font-family:'Dec Black',Arial,sans-serif; font-size:38px; width:110px; flex-shrink:0; text-align:center; border-radius:10px; padding:4px 10px; }}
-.comp-legend {{ font-family:'Dec Regular',Arial,sans-serif; font-size:22px; color:#555; text-align:center; margin-top:16px; letter-spacing:1px; }}
-
-/* ── FOOTER ── */
-.footer {{
-    width:1840px; height:88px; background:#1a5c2d;
-    border:3px solid #FFF; border-radius:10px;
-    display:flex; align-items:center; justify-content:center; gap:20px; flex-shrink:0;
-}}
-.footer img {{ height:70px; object-fit:contain; }}
-.footer span {{ font-family:'Dec Black',Arial,sans-serif; font-size:40px; font-style:italic; color:#FFF; letter-spacing:1px; }}
+.cabB .ved-c, .cabC .ved-c {{ box-shadow:0 0 0 4px #FFFDF6; }}
+/* C: painel na cor do jogo, como o Premium antigo */
+.cabC {{ background:linear-gradient(160deg, {luz_esc1}, {luz_esc2}); border:none; box-shadow:0 12px 0 rgba(0,0,0,.14); }}
+.cabC:before {{ background:#C8952A; }}
+.cabC .shield {{ border:7px solid #FFFDF6; box-shadow:0 0 0 4px #C8952A, 0 18px 36px rgba(0,0,0,.3); }}
+.cabC .tn, .cabC .score {{ color:#fff; text-shadow:0 4px 12px rgba(0,0,0,.25); }} .cabC .slab, .cabC .px {{ color:rgba(255,255,255,.85); }}
+.cabC .ved-seta {{ color:#fff; }}
+/* D: duelo — escudos gigantes apagados ao fundo, placar numa placa verde */
+.cabD {{ overflow:hidden; }}
+.cabD .fantasma {{ position:absolute; top:-60px; width:620px; height:620px; opacity:.09; }}
+.cabD .fantasma.h {{ left:-120px; }} .cabD .fantasma.a {{ right:-120px; }}
+.cabD .shield {{ border:7px solid {luz}; box-shadow:0 0 0 4px #FFFDF6, 0 16px 32px rgba(0,0,0,.18); position:relative; }}
+.cabD .hc {{ background:linear-gradient(160deg,#1A5639,#0F3D28); padding:26px 50px 20px; border-radius:24px; position:relative; box-shadow:0 10px 0 rgba(0,0,0,.14); }}
+.cabD .score {{ color:#F4EFE1; }} .cabD .slab, .cabD .px {{ color:#E8BE55; }}
+.cabD .tb {{ position:relative; }}
+.footer {{ display:flex; align-items:center; justify-content:center; gap:26px; background:linear-gradient(160deg,#164A31,#0F3D28);
+  padding:16px 0; border-top:5px solid #C8952A; }}
+.footer img {{ height:70px; }}
+.footer span {{ font-size:42px; color:#F4EFE1; }}
+.footer b {{ color:#E8BE55; font-weight:400; }}
 """
 
-    html = f"""<!DOCTYPE html>
-<html>
-<head><meta charset="utf-8"><style>{css}</style></head>
-<body id="capture">
-<div class="border-overlay"></div>
+    fant = (f'<img class="fantasma h" src="{escudo(team_home)}"><img class="fantasma a" src="{escudo(team_away)}">'
+            if cabecalho == "D" else "")
 
-<!-- HEADER -->
-<div class="header">
-    <img src="data:image/png;base64,{logo_tcc_b64}" alt="TCC">
-    <h1>ANÁLISE DO SEMÁFORO PREMIUM – {match_info}</h1>
+    def bol(t, lado=160):
+        return f'<div class="bol"><img src="{escudo(t, lado)}"></div>'
+
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>{css}</style></head>
+<body>
+<div class="f1"></div><div class="f2"></div>
+<div id="capture">
+  <div class="header">
+    <div class="brand"><img src="{logo}">
+      <div class="title pt">Análise do Semáforo</div></div>
+    <div class="hside"><div class="chip pt">Premium<br>{_html.escape(rodada)}</div>
+      <div class="lights"><span class="dot {'on red' if sinal == 'red' else ''}"></span>
+      <span class="dot {'on yellow' if sinal == 'yellow' else ''}"></span>
+      <span class="dot {'on green' if sinal == 'green' else ''}"></span></div></div>
+  </div>
+
+  <div class="hero cab{cabecalho}">
+    {fant}<div class="tb"><div class="shield"><img src="{escudo(team_home)}"></div>
+      <div class="tn pt">{_html.escape(team_home)}</div>{_circulos(seq_result_home, 'home')}</div>
+    <div class="hc"><div class="score pt">{placar}</div><div class="slab lab">Placar de referência</div></div>
+    <div class="tb"><div class="shield"><img src="{escudo(team_away)}"></div>
+      <div class="tn pt">{_html.escape(team_away)}</div>{_circulos(seq_result_away, 'away')}</div>
+  </div>
+
+  <div class="dois">
+    <div class="fb"><div class="fbh">{bol(team_home)}<div><h3 class="pt">{_html.escape(team_home)}</h3>
+      <div class="sub lab">Últimos {n} jogos {filtro}</div></div></div><ul class="fl">{frases(data_home)}</ul></div>
+    <div class="fb"><div class="fbh">{bol(team_away)}<div><h3 class="pt">{_html.escape(team_away)}</h3>
+      <div class="sub lab">Últimos {n} jogos {filtro}</div></div></div><ul class="fl">{frases(data_away)}</ul></div>
+  </div>
+
+  <div><div class="st lab">Sequência dos últimos {n} jogos {filtro.lower()}</div>
+  <div class="dois">
+    <div class="pan esc">{_seq(seq_home, team_home)}</div>
+    <div class="pan esc">{_seq(seq_away, team_away)}</div>
+  </div></div>
+
+  <div><div class="st lab">Destaques: quem mais pontuou nos últimos {n} jogos {filtro.lower()}</div>
+  <div class="dois">
+    <div class="pan"><div class="panh">{bol(team_home, 120)}<span class="lab">{_html.escape(team_home)}</span></div>{_jogadores(top_home)}</div>
+    <div class="pan"><div class="panh">{bol(team_away, 120)}<span class="lab">{_html.escape(team_away)}</span></div>{_jogadores(top_away)}</div>
+  </div></div>
+
+  <div class="cmp">
+    <div class="cmp-top"><div class="t pt">{bol(team_home, 160)}{_html.escape(team_home)}</div>
+      <div class="vs lab">Frente a frente</div>
+      <div class="t a pt">{_html.escape(team_away)}{bol(team_away, 160)}</div></div>
+    {_barras(comp_home or vazio, comp_away or vazio, n)}
+    <div class="cmp-leg">GM — Gols Marcados &nbsp;|&nbsp; GS — Gols Sofridos &nbsp;|&nbsp; SG — Jogos sem sofrer gol</div>
+  </div>
+
+  <div class="footer"><img src="{logo_b}"><span class="pt">Material exclusivo · <b>Treinando Campeões de Cartola</b></span></div>
 </div>
-
-<!-- SCORE BOX -->
-<div class="score-box">
-    <div class="score-main">
-        {hcircles}
-        <div class="shield-circle"><img src="data:image/png;base64,{shield_home_b64}" alt="{team_home}"></div>
-        <div class="score-num">{placar_ref}</div>
-        <div class="shield-circle"><img src="data:image/png;base64,{shield_away_b64}" alt="{team_away}"></div>
-        {acircles}
-    </div>
-    <div class="score-label">PLACAR DE REFERÊNCIA</div>
-</div>
-
-<!-- TEAM PHRASE BOXES -->
-<div class="main-row">
-    <div class="team-box">
-        <div class="team-box-header">
-            <img src="data:image/png;base64,{shield_home_b64}" alt="">
-            <h2>ÚLTIMOS {num_matches} JOGOS {filter_text}</h2>
-            <img src="data:image/png;base64,{logo_tcc_b64}" alt="">
-        </div>
-        <ul class="phrases">{home_phrases_html}</ul>
-    </div>
-    <div class="team-box">
-        <div class="team-box-header">
-            <img src="data:image/png;base64,{shield_away_b64}" alt="">
-            <h2>ÚLTIMOS {num_matches} JOGOS {filter_text}</h2>
-            <img src="data:image/png;base64,{logo_tcc_b64}" alt="">
-        </div>
-        <ul class="phrases">{away_phrases_html}</ul>
-    </div>
-</div>
-
-<!-- BOTTOM BAR: SEQUENCE + DESTAQUES -->
-<div class="bottom-bar">
-    <div class="bottom-header">
-        <img src="data:image/png;base64,{logo_branco_b64}" alt="">
-        <div class="bottom-title">SEQUÊNCIA DOS ÚLTIMOS {num_matches} JOGOS</div>
-        <img src="data:image/png;base64,{logo_branco_b64}" alt="">
-    </div>
-    <div class="bottom-content">
-        <div class="destaques-panel">
-            <div class="destaques-title">DESTAQUES</div>
-            {home_cards}
-        </div>
-        <div class="seq-cols">
-            <div class="seq-col">{home_rows}</div>
-            <div class="seq-col">{away_rows}</div>
-        </div>
-        <div class="destaques-panel">
-            <div class="destaques-title">DESTAQUES</div>
-            {away_cards}
-        </div>
-    </div>
-</div>
-
-<!-- COMPARISON PANEL -->
-<div class="comparison-panel">
-    <div class="comp-header">
-        <span class="comp-team">{team_home}</span>
-        <span class="comp-vs">VS</span>
-        <span class="comp-team">{team_away}</span>
-    </div>
-    {comp_bars}
-    <div class="comp-legend">GM – Gols Marcados &nbsp;|&nbsp; GS – Gols Sofridos</div>
-</div>
-
-<!-- FOOTER -->
-<div class="footer">
-    <img src="data:image/png;base64,{logo_branco_b64}" alt="">
-    <span>MATERIAL EXCLUSIVO – TREINANDO CAMPEÕES DE CARTOLA</span>
-</div>
-
-</body>
-</html>"""
-
-    return html
+</body></html>"""

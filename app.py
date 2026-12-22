@@ -28,7 +28,7 @@ if uploaded_file is not None:
 # Filters
 st.sidebar.header("2. Filtros Globais")
 
-n_jogos = st.sidebar.number_input("Analisar últimos N jogos (X):", min_value=1, max_value=38, value=3)
+n_jogos = st.sidebar.number_input("Analisar últimos N jogos (X):", min_value=1, max_value=38, value=5)
 filtro_mando = st.sidebar.selectbox("Filtro de Mando:", ["Por Mando", "Todos os Jogos"])
 is_mando_filter = True if filtro_mando == "Por Mando" else False
 
