@@ -256,7 +256,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .dot.on.yellow {{ background:radial-gradient(circle at 38% 34%,#FFE59A,#F2BE2E 55%,#B9850F); box-shadow:0 0 28px 6px rgba(242,190,46,.55); }}
 .dot.on.green {{ background:radial-gradient(circle at 38% 34%,#9CF0BC,#2FB463 55%,#1A7A40); box-shadow:0 0 28px 6px rgba(47,180,99,.55); }}
 
-.hero {{ position:relative; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:30px 40px 26px;
+.hero {{ position:relative; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:24px 40px 22px;
   background:radial-gradient(1000px 380px at 50% 0%, {wash}, transparent 72%), rgba(255,255,255,.4);
   border:2px solid #D8CFB6; box-shadow:0 10px 0 rgba(20,32,27,.05); }}
 .hero:before {{ content:''; position:absolute; left:0; right:0; top:0; height:10px; background:{luz}; }}
@@ -276,7 +276,9 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .px {{ font-family:'BC',Arial,sans-serif; font-size:80px; color:#8A958F; text-transform:lowercase; }}
 .slab {{ font-size:27px; color:#5A6B62; }}
 
-.st {{ font-size:34px; color:#C8952A; text-align:center; margin-bottom:14px; }}
+.st {{ display:flex; align-items:center; gap:28px; font-size:32px; color:#C8952A; margin:26px 0 20px; white-space:nowrap; }}
+.st:before, .st:after {{ content:''; flex:1; height:2px; background:linear-gradient(90deg, transparent, rgba(200,149,42,.75)); }}
+.st:after {{ background:linear-gradient(90deg, rgba(200,149,42,.75), transparent); }}
 .dois {{ display:grid; grid-template-columns:1fr 1fr; gap:28px; }}
 .fb {{ background:rgba(255,255,255,.42); border:2px solid #D8CFB6; border-top:9px solid #0F3D28; padding:20px 32px 22px; }}
 .fbh {{ display:flex; align-items:center; gap:18px; margin-bottom:18px; }}
@@ -284,7 +286,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .fbh .bol img {{ width:100%; height:100%; display:block; }}
 .fbh h3 {{ font-size:50px; line-height:1; color:#0F3D28; }}
 .fbh .sub {{ font-size:24px; color:#C8952A; margin-top:4px; }}
-.fl {{ list-style:none; display:flex; flex-direction:column; gap:11px; }}
+.fl {{ list-style:none; display:flex; flex-direction:column; gap:9px; }}
 .fl li {{ font-family:'BC',Arial,sans-serif; text-transform:uppercase; font-size:28px; line-height:1.15; padding-left:34px; position:relative; }}
 .fl li:before {{ content:''; position:absolute; left:4px; top:13px; width:13px; height:13px; background:#C8952A; transform:rotate(45deg); }}
 
@@ -305,7 +307,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .sq-pl {{ text-align:center; padding:8px 0; font-family:'PS',Impact,sans-serif; font-size:38px; color:#fff; }}
 .sq-pl.win {{ background:#2E8F57; }} .sq-pl.draw {{ background:#8A958F; }} .sq-pl.loss {{ background:#C9372C; }}
 
-.jg {{ display:grid; grid-template-columns:56px 1fr auto; align-items:center; gap:18px; padding:11px 0;
+.jg {{ display:grid; grid-template-columns:56px 1fr auto; align-items:center; gap:18px; padding:9px 0;
   border-bottom:1px solid rgba(244,239,225,.14); }}
 .jg:last-child {{ border-bottom:none; }}
 .jg-ord {{ width:52px; height:52px; border-radius:50%; border:3px solid #E8BE55; color:#E8BE55; font-size:28px;
@@ -325,8 +327,8 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .cmp-top .t .bol {{ width:72px; height:72px; border-radius:50%; background:#FFFDF6; border:3px solid #0F3D28; overflow:hidden; }}
 .cmp-top .t .bol img {{ width:100%; height:100%; display:block; }}
 .cmp-top .vs {{ text-align:center; font-size:30px; color:#C8952A; }}
-.cmp-row {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin:9px 0; }}
-.cb {{ position:relative; height:56px; display:flex; align-items:center; }}
+.cmp-row {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin:7px 0; }}
+.cb {{ position:relative; height:50px; display:flex; align-items:center; }}
 .cb.h {{ justify-content:flex-end; }}
 .cb-fill {{ height:100%; }}
 .cb-v {{ font-size:48px; line-height:1; padding:0 16px; }}
@@ -401,7 +403,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
     <div class="pan esc">{_seq(seq_away, team_away)}</div>
   </div></div>
 
-  <div><div class="st lab">Destaques: quem mais pontuou nos últimos {n} jogos {filtro.lower()}</div>
+  <div><div class="st lab">Destaques · quem mais pontuou nos últimos {n} jogos {filtro.lower()}</div>
   <div class="dois">
     <div class="pan"><div class="panh">{bol(team_home, 120)}<span class="lab">{_html.escape(team_home)}</span></div>{_jogadores(top_home)}</div>
     <div class="pan"><div class="panh">{bol(team_away, 120)}<span class="lab">{_html.escape(team_away)}</span></div>{_jogadores(top_away)}</div>
