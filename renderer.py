@@ -228,7 +228,12 @@ def generate_html(match_info, placar_ref, team_home, team_away, color_theme,
     vazio = {"pontos": 0, "media_gm": 0, "media_gs": 0, "sg": 0}
 
     def frases(lst):
-        return "".join(f"<li>{_html.escape(str(f))}</li>" for f in (lst or []))
+        # só as frases de resultado e gols (sem chutes, finalizações e ambas marcam)
+        fora = ("chute", "finaliza", "ambas marcam")
+        ok = [f for f in (lst or []) if not any(x in str(f).lower() for x in fora)]
+        def realce(t):
+            return re.sub(r"(\d+(?:,\d+)?)", r'<b class="pt">\1</b>', _html.escape(str(t)), count=1)
+        return "".join(f"<li>{realce(f)}</li>" for f in ok)
 
     css = _fonte("PS", "Decalotype-Black.otf", "opentype") + _fonte("BC", "Decalotype-Bold.otf", "opentype") + \
         _fonte("BS", "Decalotype-SemiBold.otf", "opentype") + _fonte("BM", "Decalotype-Medium.otf", "opentype") + f"""
@@ -256,7 +261,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .dot.on.yellow {{ background:radial-gradient(circle at 38% 34%,#FFE59A,#F2BE2E 55%,#B9850F); box-shadow:0 0 28px 6px rgba(242,190,46,.55); }}
 .dot.on.green {{ background:radial-gradient(circle at 38% 34%,#9CF0BC,#2FB463 55%,#1A7A40); box-shadow:0 0 28px 6px rgba(47,180,99,.55); }}
 
-.hero {{ position:relative; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:24px 40px 22px;
+.hero {{ position:relative; display:grid; grid-template-columns:1fr auto 1fr; align-items:center; padding:30px 40px 26px;
   background:radial-gradient(1000px 380px at 50% 0%, {wash}, transparent 72%), rgba(255,255,255,.4);
   border:2px solid #D8CFB6; box-shadow:0 10px 0 rgba(20,32,27,.05); }}
 .hero:before {{ content:''; position:absolute; left:0; right:0; top:0; height:10px; background:{luz}; }}
@@ -276,7 +281,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .px {{ font-family:'BC',Arial,sans-serif; font-size:80px; color:#8A958F; text-transform:lowercase; }}
 .slab {{ font-size:27px; color:#5A6B62; }}
 
-.st {{ display:flex; align-items:center; gap:28px; font-size:32px; color:#C8952A; margin:26px 0 20px; white-space:nowrap; }}
+.st {{ display:flex; align-items:center; gap:28px; font-size:32px; color:#C8952A; margin:20px 0 16px; white-space:nowrap; }}
 .st:before, .st:after {{ content:''; flex:1; height:2px; background:linear-gradient(90deg, transparent, rgba(200,149,42,.75)); }}
 .st:after {{ background:linear-gradient(90deg, rgba(200,149,42,.75), transparent); }}
 .dois {{ display:grid; grid-template-columns:1fr 1fr; gap:28px; }}
@@ -286,18 +291,21 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .fbh .bol img {{ width:100%; height:100%; display:block; }}
 .fbh h3 {{ font-size:50px; line-height:1; color:#0F3D28; }}
 .fbh .sub {{ font-size:24px; color:#C8952A; margin-top:4px; }}
-.fl {{ list-style:none; display:flex; flex-direction:column; gap:9px; }}
-.fl li {{ font-family:'BC',Arial,sans-serif; text-transform:uppercase; font-size:28px; line-height:1.15; padding-left:34px; position:relative; }}
-.fl li:before {{ content:''; position:absolute; left:4px; top:13px; width:13px; height:13px; background:#C8952A; transform:rotate(45deg); }}
+.fl {{ list-style:none; display:flex; flex-direction:column; }}
+.fl li b {{ font-weight:400; font-size:42px; color:#0F3D28; display:inline-block; min-width:0; padding:0 3px; line-height:1; vertical-align:-3px; }}
+.fl li {{ padding-top:8px !important; padding-bottom:8px !important; border-bottom:2px dashed rgba(200,149,42,.35); }}
+.fl li:last-child {{ border-bottom:none; }}
+.fl li {{ font-family:'BC',Arial,sans-serif; text-transform:uppercase; font-size:32px; line-height:1.15; padding-left:34px; position:relative; }}
+.fl li:before {{ content:''; position:absolute; left:4px; top:24px; width:14px; height:14px; background:#C8952A; transform:rotate(45deg); }}
 
-.pan {{ background:linear-gradient(160deg,#164A31,#0F3D28); color:#F4EFE1; padding:14px 28px; box-shadow:0 9px 0 rgba(0,0,0,.14); }}
+.pan {{ background:linear-gradient(160deg,#164A31,#0F3D28); color:#F4EFE1; padding:18px 30px; box-shadow:0 9px 0 rgba(0,0,0,.14); }}
 .pan.esc {{ background:linear-gradient(160deg,#26292D,#141618); box-shadow:0 9px 0 rgba(0,0,0,.18); }}
 .panh {{ display:flex; align-items:center; gap:14px; padding-bottom:12px; margin-bottom:4px; border-bottom:2px solid rgba(232,190,85,.45); }}
 .panh .bol {{ width:56px; height:56px; border-radius:50%; background:#FFFDF6; overflow:hidden; }}
 .panh .bol img {{ width:100%; height:100%; display:block; }}
 .panh span {{ font-size:30px; color:#E8BE55; }}
 .sq-row {{ display:grid; grid-template-columns:78px minmax(0,1fr) 56px 120px 56px minmax(0,1fr); align-items:center; gap:14px;
-  padding:10px 0; border-bottom:1px solid rgba(244,239,225,.14); }}
+  padding:12px 0; border-bottom:1px solid rgba(244,239,225,.14); }}
 .sq-row:last-child {{ border-bottom:none; }}
 .sq-dt {{ font-family:'BC',Arial,sans-serif; font-size:24px; color:rgba(244,239,225,.55); }}
 .sq-n {{ font-family:'BC',Arial,sans-serif; font-size:31px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
@@ -307,7 +315,7 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .sq-pl {{ text-align:center; padding:8px 0; font-family:'PS',Impact,sans-serif; font-size:38px; color:#fff; }}
 .sq-pl.win {{ background:#2E8F57; }} .sq-pl.draw {{ background:#8A958F; }} .sq-pl.loss {{ background:#C9372C; }}
 
-.jg {{ display:grid; grid-template-columns:56px 1fr auto; align-items:center; gap:18px; padding:9px 0;
+.jg {{ display:grid; grid-template-columns:56px 1fr auto; align-items:center; gap:18px; padding:11px 0;
   border-bottom:1px solid rgba(244,239,225,.14); }}
 .jg:last-child {{ border-bottom:none; }}
 .jg-ord {{ width:52px; height:52px; border-radius:50%; border:3px solid #E8BE55; color:#E8BE55; font-size:28px;
@@ -320,15 +328,15 @@ body {{ position:relative; font-family:'BM',Arial,sans-serif; color:#14201B; -we
 .jg-pts {{ font-size:62px; color:#E8BE55; line-height:1; }}
 .vazio {{ font-family:'BC',Arial,sans-serif; font-size:30px; color:rgba(244,239,225,.7); text-align:center; padding:24px; }}
 
-.cmp {{ background:rgba(255,255,255,.42); border:2px solid #D8CFB6; padding:20px 36px 22px; }}
+.cmp {{ background:rgba(255,255,255,.42); border:2px solid #D8CFB6; padding:22px 36px 22px; }}
 .cmp-top {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin-bottom:8px; }}
 .cmp-top .t {{ display:flex; align-items:center; gap:16px; font-size:50px; color:#0F3D28; }}
 .cmp-top .t.a {{ justify-content:flex-end; }}
 .cmp-top .t .bol {{ width:72px; height:72px; border-radius:50%; background:#FFFDF6; border:3px solid #0F3D28; overflow:hidden; }}
 .cmp-top .t .bol img {{ width:100%; height:100%; display:block; }}
 .cmp-top .vs {{ text-align:center; font-size:30px; color:#C8952A; }}
-.cmp-row {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin:7px 0; }}
-.cb {{ position:relative; height:50px; display:flex; align-items:center; }}
+.cmp-row {{ display:grid; grid-template-columns:1fr 380px 1fr; align-items:center; margin:11px 0; }}
+.cb {{ position:relative; height:56px; display:flex; align-items:center; }}
 .cb.h {{ justify-content:flex-end; }}
 .cb-fill {{ height:100%; }}
 .cb-v {{ font-size:48px; line-height:1; padding:0 16px; }}
